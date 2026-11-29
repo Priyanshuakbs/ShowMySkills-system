@@ -83,20 +83,11 @@ const authorizeResumeDownload = async (req, res, next) => {
 
     if (req.user.role !== 'company') return res.sendStatus(404);
 
-    const applicantIds = await Application.distinct('student', {
+    const applicationAccess = await Application.exists({
       company: req.user.id,
       'candidateSnapshot.resumeUrl': resumeReference,
     });
-    if (!applicantIds.length) return res.sendStatus(404);
-
-    // Snapshots are historical display data and are not proof of file ownership.
-    // Confirm the referenced resume is still the canonical resume of the
-    // student attached to this company application before granting access.
-    const applicantOwnsResume = await User.exists({
-      _id: { $in: applicantIds },
-      resumeUrl: resumeReference,
-    });
-    if (!applicantOwnsResume) return res.sendStatus(404);
+    if (!applicationAccess) return res.sendStatus(404);
     next();
   } catch (error) {
     next(error);

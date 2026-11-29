@@ -88,7 +88,7 @@ test("avatar upload failures are surfaced to the profile UI", async (t) => {
   t.after(() => tokenStorage.clearTokens());
 });
 
-test("resume download uses an authenticated same-origin blob request and rejects external URLs", async (t) => {
+test("resume downloads use an authenticated API proxy for local and centralized references", async (t) => {
   tokenStorage.setTokens({ accessToken: "resume-download-token" });
   const calls = [];
   globalThis.fetch = async (url, options) => {
@@ -98,14 +98,12 @@ test("resume download uses an authenticated same-origin blob request and rejects
 
   const blob = await uploadService.downloadResume("http://api.test/uploads/resumes/student.pdf");
   assert.equal(await blob.text(), "private resume");
-  assert.equal(calls[0].url, "http://api.test/uploads/resumes/student.pdf");
+  assert.equal(calls[0].url, "http://api.test/api/upload/resume/download");
   assert.equal(calls[0].options.headers.Authorization, "Bearer resume-download-token");
 
-  await assert.rejects(
-    uploadService.downloadResume("https://untrusted.example/resume.pdf"),
-    /not available from this account/
-  );
-  assert.equal(calls.length, 1, "external URLs must not receive authenticated requests");
+  await uploadService.downloadResume("https://storage.example/private-file", "application-1");
+  assert.equal(calls[1].url, "http://api.test/api/upload/resume/download?applicationId=application-1");
+  assert.equal(calls[1].options.headers.Authorization, "Bearer resume-download-token");
   await assert.rejects(uploadService.downloadResume(""), /No resume is available/);
   t.after(() => tokenStorage.clearTokens());
 });

@@ -36,6 +36,24 @@ import DashboardHeader from "@/components/DashboardHeader";
 import { apiRequest, applicationService, internshipService, authService, uploadService } from "@/services/apiClient";
 
 const statusTabs = ["All", "Applied", "Reviewing", "Shortlisted", "Interviewing", "Hired", "Rejected"];
+const backendStatus = {
+  Applied: "applied",
+  Reviewing: "reviewing",
+  Shortlisted: "shortlisted",
+  Interviewing: "interviewing",
+  Hired: "hired",
+  Rejected: "rejected",
+};
+const displayStatus = (status) => ({
+  applied: "Applied",
+  reviewing: "Reviewing",
+  shortlisted: "Shortlisted",
+  interviewing: "Interviewing",
+  interview_scheduled: "Interviewing",
+  hired: "Hired",
+  accepted: "Hired",
+  rejected: "Rejected",
+}[status] || "Applied");
 
 const PREDEFINED_DEPARTMENTS = [
   "Engineering",
@@ -153,7 +171,29 @@ function CompanyApplicationsContent() {
 
     applicationService.getCompanyApplications({}).then((res) => {
       if (isMounted && res && Array.isArray(res)) {
-        setApplications(res);
+        setApplications(res.map((application) => {
+          const snapshot = application.candidateSnapshot || {};
+          return {
+            ...application,
+            id: application._id || application.id,
+            applicationId: application._id || application.id,
+            internshipId: application.internship?._id || application.internship,
+            studentId: application.student?._id || application.student,
+            name: snapshot.name || application.student?.name || "Candidate",
+            email: snapshot.email || "",
+            phone: snapshot.phone || "",
+            college: snapshot.college || "",
+            avatar: snapshot.avatar || application.student?.profileIcon || null,
+            score: snapshot.score || 0,
+            role: application.roleTitle || "",
+            appliedDate: application.appliedDate ? new Date(application.appliedDate).toLocaleDateString() : "",
+            skills: snapshot.skills || [],
+            portfolioUrl: snapshot.portfolioUrl || "",
+            resumeAvailable: Boolean(snapshot.resumeAvailable || snapshot.resumeUrl),
+            notes: application.notes || "",
+            status: displayStatus(application.status),
+          };
+        }));
       }
     }).catch(() => {});
 
@@ -219,7 +259,23 @@ function CompanyApplicationsContent() {
       setSelectedCandidate((prev) => ({ ...prev, status: newStatus }));
     }
     // Update backend in background; gracefully falls back if server offline
-    applicationService.updateStatus(id, newStatus);
+    applicationService.updateStatus(id, backendStatus[newStatus] || newStatus.toLowerCase());
+  };
+
+  const handleDownloadCandidateResume = async () => {
+    try {
+      const blob = await uploadService.downloadResume("application-resume", selectedCandidate?.applicationId);
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "candidate-resume";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setSuccessToast(error.message || "Resume download failed.");
+    }
   };
 
   // Image Upload handler for post form
@@ -721,7 +777,7 @@ function CompanyApplicationsContent() {
 
                   <div className="flex items-center gap-1.5">
                     <Link
-                      href={`/company/chats?user=${candidate.id}`}
+                      href={`/company/chats?user=${candidate.studentId}`}
                       className="p-1.5 rounded-lg text-gray-500 hover:text-[#4B9C93] hover:bg-[#E6F7F3] transition-colors"
                       title="Send Message"
                     >
@@ -801,6 +857,7 @@ function CompanyApplicationsContent() {
                     <Mail className="w-4 h-4 text-gray-400" />
                     <span>{selectedCandidate.email}</span>
                   </div>
+                  {selectedCandidate.resumeAvailable && <button type="button" onClick={handleDownloadCandidateResume} className="rounded-lg border border-[#4B9C93] px-3 py-2 text-xs font-semibold text-[#4B9C93]">Download submitted resume</button>}
                   <div className="flex items-center gap-2">
                     <Phone className="w-4 h-4 text-gray-400" />
                     <span>{selectedCandidate.phone}</span>
@@ -824,7 +881,7 @@ function CompanyApplicationsContent() {
 
                 <div className="pt-4 flex items-center justify-between gap-3">
                   <Link
-                    href={`/company/chats?user=${selectedCandidate.id}`}
+                    href={`/company/chats?user=${selectedCandidate.studentId}`}
                     className="flex-1 py-2 text-center rounded-xl bg-[#4B9C93] text-white text-xs font-bold hover:bg-[#3d867e] transition-colors"
                   >
                     Open Chat Thread

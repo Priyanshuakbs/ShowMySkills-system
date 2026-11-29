@@ -2,6 +2,37 @@ const hasText = (value) => typeof value === "string" && value.trim().length > 0;
 const hasNamedItem = (items, field) =>
   Array.isArray(items) && items.some((item) => item && typeof item === "object" && hasText(item[field]));
 
+export function formatProfileData(user) {
+  if (!user) return null;
+  return {
+    name: user.name || "Student Candidate",
+    email: user.email || "",
+    role: user.roleTag || user.tag || "Student",
+    isVerified: Boolean(user.emailVerified || user.collegeIdVerified || user.verified),
+    headline: user.headline || user.title || "Student Developer",
+    college: user.college || "",
+    location: user.location || "",
+    openToWorkMessage: user.openToWorkMessage || "Open to internships and full-time opportunities",
+    profileIcon: user.profileIcon || user.avatarUrl || null,
+    resumeUrl: user.resumeUrl || "",
+    primarySkills: Array.isArray(user.primarySkills) && user.primarySkills.length
+      ? user.primarySkills
+      : Array.isArray(user.skills)
+      ? user.skills.map((skill) => (typeof skill === "string" ? skill : skill?.name)).filter(Boolean)
+      : [],
+    completionPercentage: user.completionPercentage ?? 0,
+    reputationScore: user.reputationScore ?? 0,
+    reputationMax: 100,
+    topPercentile: user.topPercentile || "Student Engineer",
+    metrics: user.metrics || [],
+    aboutText: user.bio || user.aboutText || "",
+    skillsList: Array.isArray(user.skills) && user.skills.length
+      ? user.skills.map((skill) => (typeof skill === "string" ? { name: skill, level: "advanced" } : skill)).filter((skill) => skill?.name)
+      : [],
+    projectsList: Array.isArray(user.projects) ? user.projects : [],
+  };
+}
+
 /** Keep this list aligned with the student criteria in calculateProfileCompletion. */
 export function getMissingStudentProfileFields(profile = {}) {
   const missing = [];

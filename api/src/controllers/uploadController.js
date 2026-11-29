@@ -86,6 +86,22 @@ const removeUnreferencedOldResume = async (resumeUrl, userId) => {
   }
 };
 
+const removeUnreferencedOldResumeObject = async (fileId, resumeUrl, userId) => {
+  if (!fileId) return;
+  try {
+    const [users, applications] = await Promise.all([
+      User.countDocuments({ resumeFileId: fileId, _id: { $ne: userId } }),
+      Application.countDocuments({ $or: [
+        { 'candidateSnapshot.resumeFileId': fileId },
+        ...(resumeUrl ? [{ 'candidateSnapshot.resumeUrl': resumeUrl }] : []),
+      ] }),
+    ]);
+    if (!users && !applications) await deleteOldFileFromStorage(fileId, userId);
+  } catch (error) {
+    logger.warn('Could not check references to replaced centralized resume', error.message);
+  }
+};
+
 const setStorageIds = async (userId, set, unset = {}) => {
   if (!userId || (!Object.keys(set).length && !Object.keys(unset).length)) return;
   const update = {};
@@ -177,7 +193,7 @@ export const uploadController = {
       else if (existing.resumeFileId) await setStorageIds(req.user.id, {}, { resumeFileId: 1 });
       await removeCentralizedUploadTempFile(req.file.path, centralizedUpload);
       if (existing.resumeFileId && existing.resumeFileId !== fileId) {
-        await deleteOldFileFromStorage(existing.resumeFileId, req.user.id);
+        await removeUnreferencedOldResumeObject(existing.resumeFileId, existing.resumeUrl, req.user.id);
       }
       if (existing.resumeUrl && existing.resumeUrl !== updatedUser.resumeUrl) {
         await removeUnreferencedOldResume(existing.resumeUrl, req.user.id);
@@ -202,6 +218,51 @@ export const uploadController = {
         if (newFileId) await deleteOldFileFromStorage(newFileId, req.user?.id);
       }
       return next(error);
+    }
+  },
+
+  handleResumeDownload: async (req, res, next) => {
+    try {
+      let reference;
+      let filename = 'resume';
+      if (req.user?.role === 'company') {
+        if (!/^[a-f\d]{24}$/i.test(String(req.query.applicationId || ''))) return res.sendStatus(404);
+        const application = await Application.findOne({ _id: req.query.applicationId, company: req.user.id })
+          .select('student candidateSnapshot')
+          .lean();
+        if (!application?.candidateSnapshot?.resumeUrl) return res.sendStatus(404);
+        reference = application.candidateSnapshot;
+        filename = `${reference.name || 'candidate'}-resume`;
+        if (!reference.resumeFileId && application.student) {
+          const currentProfile = await User.findById(application.student).select('resumeUrl resumeFileId').lean();
+          if (currentProfile?.resumeUrl === reference.resumeUrl) {
+            reference.resumeFileId = currentProfile.resumeFileId;
+          }
+        }
+      } else if (req.user?.role === 'student') {
+        const user = await User.findById(req.user.id).select('resumeUrl resumeFileId name').lean();
+        if (!user?.resumeUrl) return res.sendStatus(404);
+        reference = user;
+        filename = `${user.name || 'resume'}-resume`;
+      } else {
+        return res.sendStatus(403);
+      }
+
+      const localPath = getLocalResumePath(reference.resumeUrl);
+      if (localPath) {
+        return res.download(localPath, path.basename(localPath), (error) => {
+          if (error && !res.headersSent) next(error);
+        });
+      }
+      if (!reference.resumeFileId) return res.sendStatus(404);
+      const downloaded = await storageService.downloadFile(reference.resumeFileId);
+      res.setHeader('Content-Type', downloaded.mimeType);
+      const downloadName = path.basename(downloaded.fileName || filename).replace(/[^a-zA-Z0-9_.-]/g, '_');
+      res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(200).send(downloaded.buffer);
+    } catch (error) {
+      next(error);
     }
   },
 

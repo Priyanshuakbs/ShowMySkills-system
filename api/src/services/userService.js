@@ -20,7 +20,7 @@ const AUTHENTICATED_PROFILE_FIELDS = [
   'name email phone role roleTag displayOrder headline bio dob location profileIcon',
   'college course branch graduationYear experienceLevel',
   'skills primarySkills projects certifications achievements metrics reputationScore topPercentile',
-  'completionPercentage resumeUrl portfolioUrl githubUrl linkedinUrl openToWorkMessage',
+  'completionPercentage resumeUrl resumeFileId portfolioUrl githubUrl linkedinUrl openToWorkMessage',
   'companyProfile collegeProfile notificationPreferences privacyPreferences createdAt updatedAt',
 ].join(' ');
 
@@ -982,6 +982,33 @@ export const userService = {
       updateData.graduationYear = Number(safeData.gradYear);
     }
 
+    const currentProfile = await User.findById(userId).select(`${AUTHENTICATED_PROFILE_FIELDS} isVerified`);
+    if (!currentProfile) {
+      const error = new Error('User not found');
+      error.statusCode = 404;
+      throw error;
+    }
+    const currentProfileData = typeof currentProfile.toObject === 'function'
+      ? currentProfile.toObject()
+      : currentProfile;
+    if (currentProfileData.role === 'college' && currentProfileData.isVerified) {
+      const savedInstitution = String(
+        currentProfileData.collegeProfile?.collegeName || currentProfileData.college || ''
+      ).trim().toLocaleLowerCase();
+      const submittedInstitutions = [
+        safeData.collegeProfile?.collegeName,
+        safeData.college,
+        safeData.collegeName,
+      ].filter((value) => value !== undefined);
+      if (submittedInstitutions.some((value) =>
+        String(value || '').trim().toLocaleLowerCase() !== savedInstitution
+      )) {
+        const error = new Error('Verified institution identity cannot be changed through profile settings.');
+        error.statusCode = 403;
+        throw error;
+      }
+    }
+
     // If password change is requested in profile/settings
     const currentPass = safeData.currentPassword || safeData.passwords?.current;
     const newPass = safeData.newPassword || safeData.passwords?.newPass;
@@ -1002,16 +1029,6 @@ export const userService = {
       await user.save();
     }
 
-    const currentProfile = await User.findById(userId).select(AUTHENTICATED_PROFILE_FIELDS);
-    if (!currentProfile) {
-      const error = new Error('User not found');
-      error.statusCode = 404;
-      throw error;
-    }
-
-    const currentProfileData = typeof currentProfile.toObject === 'function'
-      ? currentProfile.toObject()
-      : currentProfile;
     preserveTrustedMetadataForUnchangedItems(updateData, currentProfileData);
     const resultingProfile = mergeProfileUpdate(currentProfileData, updateData);
     updateData.completionPercentage = calculateProfileCompletion(resultingProfile);

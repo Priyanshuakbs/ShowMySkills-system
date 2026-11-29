@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import {
   getCompletionBannerState,
+  formatProfileData,
   getMissingStudentProfileFields,
   triggerCompletionAction,
 } from "../web/src/features/profile/profileUtils.mjs";
@@ -36,6 +37,34 @@ test("profile page wires edit, authenticated download, avatar upload, and comple
   assert.match(editor, /await uploadService\.uploadResume\(file\)/);
   assert.match(editor, /window\.confirm\("Discard your unsaved profile changes\?/);
   assert.match(page, /setData\(formatProfileData\(response\.data\)\)/);
+});
+
+test("student Settings camera opens avatar picker and saves the returned profile icon", async () => {
+  const settings = await read("../web/src/app/settings/page.jsx");
+  assert.match(settings, /const avatarInput = useRef\(null\)/);
+  assert.match(settings, /ref=\{avatarInput\} type="file" accept="image\/jpeg,image\/png,image\/webp"/);
+  assert.match(settings, /onClick=\{\(\) => avatarInput\.current\?\.click\(\)\}/);
+  assert.match(settings, /onChange=\{handleAvatarUpload\}/);
+  assert.match(settings, /uploadService\.uploadAvatar\(file\)/);
+  assert.match(settings, /setProfileIcon\(avatarUrl\)/);
+  assert.match(settings, /setProfileIcon\(user\.profileIcon \|\| user\.avatarUrl \|\| ""\)/);
+  assert.match(settings, /profileIcon: user\.profileIcon \|\| user\.avatarUrl/);
+});
+
+test("profile view model maps API fields to the header display contract", () => {
+  const view = formatProfileData({
+    name: "Asha",
+    email: "asha@example.com",
+    roleTag: "Contributor",
+    emailVerified: true,
+    headline: "Frontend Engineer",
+    profileIcon: "/uploads/avatars/asha.png",
+    resumeUrl: "https://storage.example/resume",
+  });
+  assert.deepEqual(
+    { name: view.name, email: view.email, role: view.role, isVerified: view.isVerified, headline: view.headline, profileIcon: view.profileIcon, resumeUrl: view.resumeUrl },
+    { name: "Asha", email: "asha@example.com", role: "Contributor", isVerified: true, headline: "Frontend Engineer", profileIcon: "/uploads/avatars/asha.png", resumeUrl: "https://storage.example/resume" }
+  );
 });
 
 test("completion banner is visible and displays 90 percent", () => {

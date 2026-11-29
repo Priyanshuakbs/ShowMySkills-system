@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   User,
@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import DashboardSidebar from "@/components/DashboardSidebar";
 import DashboardHeader from "@/components/DashboardHeader";
-import { authService, apiRequest } from "@/services/apiClient";
+import { authService, apiRequest, uploadService } from "@/services/apiClient";
 
 const tabs = [
   { id: "profile", label: "Profile Info", icon: User },
@@ -32,6 +32,15 @@ const tabs = [
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState("profile");
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const [resumeDownloading, setResumeDownloading] = useState(false);
+  const [resumeMessage, setResumeMessage] = useState("");
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarMessage, setAvatarMessage] = useState("");
+  const [profileIcon, setProfileIcon] = useState("");
+  const resumeInput = useRef(null);
+  const avatarInput = useRef(null);
 
   // Profile Form state
   const [profile, setProfile] = useState({
@@ -45,12 +54,14 @@ export default function SettingsPage() {
     bio: "",
     github: "",
     linkedin: "",
+    resumeUrl: "",
   });
 
   useEffect(() => {
     let isMounted = true;
     authService.getCurrentUser().then((user) => {
       if (isMounted && user) {
+        setProfileIcon(user.profileIcon || user.avatarUrl || "");
         setProfile((prev) => ({
           ...prev,
           name: user.name || "",
@@ -63,6 +74,8 @@ export default function SettingsPage() {
           bio: user.bio || "",
           github: user.github || "",
           linkedin: user.linkedin || "",
+          resumeUrl: user.resumeUrl || "",
+          profileIcon: user.profileIcon || user.avatarUrl || "",
         }));
       }
     });
@@ -70,6 +83,35 @@ export default function SettingsPage() {
       isMounted = false;
     };
   }, []);
+
+  const handleAvatarUpload = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
+      setAvatarMessage("Choose a JPEG, PNG, or WebP image.");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setAvatarMessage("The profile photo must be 5 MB or smaller.");
+      event.target.value = "";
+      return;
+    }
+    setAvatarBusy(true);
+    setAvatarMessage("Uploading profile photo…");
+    try {
+      const response = await uploadService.uploadAvatar(file);
+      const avatarUrl = response?.data?.profileIcon || response?.data?.url;
+      if (!response?.success || !avatarUrl) throw new Error(response?.message || "Profile photo upload failed.");
+      setProfileIcon(avatarUrl);
+      setAvatarMessage("Profile photo updated.");
+    } catch (error) {
+      setAvatarMessage(error.message || "Profile photo upload failed. Please try again.");
+    } finally {
+      setAvatarBusy(false);
+      event.target.value = "";
+    }
+  };
 
   // Security Form state
   const [passwords, setPasswords] = useState({
@@ -99,11 +141,64 @@ export default function SettingsPage() {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    setSaved(true);
+    setSaved(false);
+    setSaveError("");
     try {
-      await apiRequest("/auth/me", "PUT", profile);
-    } catch {}
-    setTimeout(() => setSaved(false), 3000);
+      const response = await apiRequest("/auth/me", "PUT", profile);
+      if (!response?.success) throw new Error(response?.message || "Profile update failed.");
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 3000);
+    } catch (error) {
+      setSaveError(error.message || "Profile update failed. Please try again.");
+    }
+  };
+
+  const handleResumeUpload = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!["application/pdf", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"].includes(file.type)) {
+      setResumeMessage("Choose a PDF, DOC, or DOCX file.");
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      setResumeMessage("The resume must be 10 MB or smaller.");
+      event.target.value = "";
+      return;
+    }
+    setResumeBusy(true);
+    setResumeMessage("");
+    try {
+      const response = await uploadService.uploadResume(file);
+      if (!response?.success || !response.data?.resumeUrl) throw new Error(response?.message || "Resume upload failed.");
+      setProfile((current) => ({ ...current, resumeUrl: response.data.resumeUrl }));
+      setResumeMessage("Resume uploaded successfully.");
+    } catch (error) {
+      setResumeMessage(error.message || "Resume upload failed. Please try again.");
+    } finally {
+      setResumeBusy(false);
+      event.target.value = "";
+    }
+  };
+
+  const handleResumeDownload = async () => {
+    setResumeDownloading(true);
+    try {
+      const blob = await uploadService.downloadResume(profile.resumeUrl);
+      const objectUrl = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = objectUrl;
+      anchor.download = "resume";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      setResumeMessage("Resume download started.");
+    } catch (error) {
+      setResumeMessage(error.message || "Resume download failed. Please try again.");
+    } finally {
+      setResumeDownloading(false);
+    }
   };
 
   return (
@@ -149,15 +244,25 @@ export default function SettingsPage() {
           {/* Tab 1: Profile Info */}
           {activeTab === "profile" && (
             <form onSubmit={handleSave} className="bg-white rounded-3xl p-6 sm:p-8 border border-gray-100 shadow-xs space-y-6">
+              {saveError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{saveError}</p>}
+              {saved && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">Profile settings saved.</p>}
               <div className="flex items-center gap-4 pb-6 border-b border-gray-100">
                 <div className="relative">
-                  <div className="w-16 h-16 rounded-full bg-[#4B9C93] text-white flex items-center justify-center text-xl font-bold">
-                    B
-                  </div>
+                  <input ref={avatarInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label="Choose profile photo" onChange={handleAvatarUpload} />
+                  {profileIcon ? (
+                    <img src={profileIcon} alt="Profile photo" className="w-16 h-16 rounded-full object-cover" />
+                  ) : (
+                    <div className="w-16 h-16 rounded-full bg-[#4B9C93] text-white flex items-center justify-center text-xl font-bold">
+                      {(profile.name || "B").trim().charAt(0).toUpperCase()}
+                    </div>
+                  )}
                   <button
                     type="button"
+                    disabled={avatarBusy}
+                    onClick={() => avatarInput.current?.click()}
                     className="absolute -bottom-1 -right-1 p-1.5 rounded-full bg-white border border-gray-200 shadow-2xs hover:bg-gray-50 text-gray-600 cursor-pointer"
-                    title="Change Photo"
+                    title={avatarBusy ? "Uploading photo" : "Change Photo"}
+                    aria-label="Change profile photo"
                   >
                     <Camera className="w-3.5 h-3.5" />
                   </button>
@@ -167,6 +272,7 @@ export default function SettingsPage() {
                   <p className="text-xs text-gray-400">{profile.college}</p>
                 </div>
               </div>
+              {avatarMessage && <p className="-mt-5 text-sm text-gray-600" role="status">{avatarMessage}</p>}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -236,6 +342,17 @@ export default function SettingsPage() {
                   />
                 </div>
               </div>
+
+              <section className="rounded-xl border border-gray-200 p-4" aria-labelledby="settings-resume-title">
+                <h3 id="settings-resume-title" className="font-semibold text-gray-900">Resume</h3>
+                <p className="mt-1 text-sm text-gray-600">{profile.resumeUrl ? "A resume is uploaded." : "No resume uploaded."}</p>
+                <input ref={resumeInput} type="file" accept="application/pdf,.pdf,application/msword,.doc,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.docx" className="hidden" onChange={handleResumeUpload} />
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" disabled={resumeBusy} onClick={() => resumeInput.current?.click()} className="rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:opacity-50">{resumeBusy ? "Uploading…" : profile.resumeUrl ? "Replace resume" : "Upload resume"}</button>
+                  {profile.resumeUrl && <button type="button" disabled={resumeDownloading} onClick={handleResumeDownload} className="rounded-lg bg-[#4B9C93] px-3 py-2 text-sm text-white disabled:opacity-50">{resumeDownloading ? "Downloading…" : "Download resume"}</button>}
+                </div>
+                {resumeMessage && <p className="mt-2 text-sm text-gray-600" role="status">{resumeMessage}</p>}
+              </section>
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">

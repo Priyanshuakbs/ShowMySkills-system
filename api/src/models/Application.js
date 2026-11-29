@@ -50,6 +50,7 @@ const applicationSchema = new mongoose.Schema(
       skills: { type: [String], default: [] },
       portfolioUrl: { type: String, default: '' },
       resumeUrl: { type: String, default: '' },
+      resumeFileId: { type: String, default: null },
     },
     notes: {
       type: String,

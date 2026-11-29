@@ -10,40 +10,8 @@ import AboutCard from "@/features/profile/AboutCard";
 import SkillsCard from "@/features/profile/SkillsCard";
 import ProjectsCard from "@/features/profile/ProjectsCard";
 import ProfileEditor from "@/features/profile/ProfileEditor";
-import { getMissingStudentProfileFields } from "@/features/profile/profileUtils.mjs";
+import { formatProfileData, getMissingStudentProfileFields } from "@/features/profile/profileUtils.mjs";
 import { authService, uploadService } from "@/services/apiClient";
-
-function formatProfileData(u) {
-  if (!u) return null;
-  return {
-    name: u.name || "Student Candidate",
-    tag: u.roleTag || "Student",
-    verified: Boolean(u.emailVerified || u.collegeIdVerified || u.verified),
-    title: u.headline || u.title || "Student Developer",
-    college: u.college || "",
-    location: u.location || "",
-    openToWorkMessage: u.openToWorkMessage || "Open to internships and full-time opportunities",
-    avatarUrl: u.profileIcon || u.avatarUrl || null,
-    resumeUrl: u.resumeUrl || "",
-    primarySkills: Array.isArray(u.primarySkills) && u.primarySkills.length > 0
-      ? u.primarySkills
-      : Array.isArray(u.skills)
-      ? u.skills.map((s) => (typeof s === "string" ? s : s?.name)).filter(Boolean)
-      : [],
-    completionPercentage: u.completionPercentage ?? 0,
-    reputationScore: u.reputationScore ?? 0,
-    reputationMax: 100,
-    topPercentile: u.topPercentile || "Student Engineer",
-    metrics: u.metrics || [],
-    aboutText: u.bio || u.aboutText || "",
-    skillsList: Array.isArray(u.skills) && u.skills.length > 0
-      ? u.skills.map((s) => (typeof s === "string" ? { name: s, level: "advanced" } : s)).filter((s) => s?.name)
-      : [],
-    projectsList: Array.isArray(u.projects) && u.projects.length > 0
-      ? u.projects
-      : [],
-  };
-}
 
 /**
  * StudentProfilePage — Fetches live student profile from MongoDB via API.
@@ -100,6 +68,7 @@ export default function StudentProfilePage() {
     const updated = {
       ...user,
       resumeUrl: resumeData.resumeUrl || resumeData.url || user.resumeUrl,
+      resumeFileId: resumeData.fileId || user.resumeFileId,
       ...(resumeData.completionPercentage !== undefined
         ? { completionPercentage: resumeData.completionPercentage }
         : {}),
@@ -110,9 +79,9 @@ export default function StudentProfilePage() {
 
   const uploadAvatar = async (file) => {
     if (!file) return;
-    const allowedTypes = ["image/jpeg", "image/png", "image/webp", "image/svg+xml"];
+    const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
     if (!allowedTypes.includes(file.type)) {
-      setAvatarFeedback("Choose a JPEG, PNG, WebP, or SVG image.");
+      setAvatarFeedback("Choose a JPEG, PNG, or WebP image.");
       return;
     }
     if (file.size > 5 * 1024 * 1024) {
@@ -197,6 +166,7 @@ export default function StudentProfilePage() {
                 <ProfileHeader
                   data={data}
                   onEdit={openProfileEditor}
+                  onUploadResume={openProfileEditor}
                   onDownloadResume={downloadResume}
                   downloadingResume={resumeBusy}
                   onAvatarFile={uploadAvatar}

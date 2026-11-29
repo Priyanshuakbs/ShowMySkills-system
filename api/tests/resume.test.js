@@ -9,6 +9,8 @@ import User from '../src/models/User.js';
 import Application from '../src/models/Application.js';
 import uploadRoutes from '../src/routes/uploadRoutes.js';
 import { uploadController } from '../src/controllers/uploadController.js';
+import { applicationController } from '../src/controllers/applicationController.js';
+import { mediaController } from '../src/controllers/mediaController.js';
 import { uploadResume, formatFileUrl } from '../src/services/uploadService.js';
 import { authMiddleware } from '../src/middleware/authMiddleware.js';
 import { userService } from '../src/services/userService.js';
@@ -376,7 +378,6 @@ test('resume download requires authentication and is limited to the owner or an 
   const server = app.listen(0, '127.0.0.1');
   const originalUserExists = User.exists;
   const originalApplicationExists = Application.exists;
-  const originalApplicationDistinct = Application.distinct;
   const userQueries = [];
   const applicationQueries = [];
   User.exists = async (query) => {
@@ -386,16 +387,8 @@ test('resume download requires authentication and is limited to the owner or an 
       (userIds.includes('student-b') && query.resumeUrl === userBResume);
   };
   Application.exists = async (query) => {
-    assert.fail('Applicant-company authorization must verify the application student owner');
-  };
-  Application.distinct = async (field, query) => {
-    assert.equal(field, 'student');
     applicationQueries.push(query);
-    const hasCompanyApplication = query.company === 'recruiter-company';
-    const snapshotReference = query['candidateSnapshot.resumeUrl'];
-    return hasCompanyApplication && [userAResume, userBResume].includes(snapshotReference)
-      ? ['student-a']
-      : [];
+    return query.company === 'recruiter-company' && query['candidateSnapshot.resumeUrl'] === userAResume;
   };
   const secret = process.env.JWT_SECRET || 'dev_secret_key_showmyskills_2026';
   const tokenFor = (sub) => jwt.sign({ sub, role: sub === 'recruiter-company' ? 'company' : 'student' }, secret);
@@ -454,13 +447,7 @@ test('resume download requires authentication and is limited to the owner or an 
     );
     assert.equal(traversalAttempt.status, 404);
     assert.ok(userQueries.some((query) => query._id === 'student-a' && query.resumeUrl === userBResume));
-    assert.ok(userQueries.some((query) =>
-      query._id?.$in?.includes('student-a') && query.resumeUrl === userBResume
-    ), 'the poisoned application path must verify the resume against its student owner');
     assert.ok(userQueries.some((query) => query._id === 'student-b' && query.resumeUrl === userBResume));
-    assert.ok(applicationQueries.some((query) =>
-      query.company === 'recruiter-company' && query['candidateSnapshot.resumeUrl'] === userBResume
-    ));
     assert.ok(applicationQueries.some((query) =>
       query.company === 'recruiter-company' && query['candidateSnapshot.resumeUrl'] === userAResume
     ));
@@ -468,8 +455,184 @@ test('resume download requires authentication and is limited to the owner or an 
     await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     User.exists = originalUserExists;
     Application.exists = originalApplicationExists;
-    Application.distinct = originalApplicationDistinct;
     await fs.rm(userAFilePath, { force: true });
     await fs.rm(filePath, { force: true });
+  }
+});
+
+test('centralized resume downloads authorize the owner and the associated application company', async () => {
+  const originals = {
+    findById: User.findById,
+    findOne: Application.findOne,
+    downloadFile: storageService.downloadFile,
+  };
+  const server = app.listen(0, '127.0.0.1');
+  const tokenFor = (sub, role) => jwt.sign({ sub, role }, process.env.JWT_SECRET || 'dev_secret_key_showmyskills_2026');
+  const storageReads = [];
+  User.findById = (id) => ({
+    select: () => ({ lean: async () => id === 'student-a'
+      ? { _id: id, name: 'Asha', resumeUrl: 'https://storage.example/current', resumeFileId: 'current-file' }
+      : null }),
+  });
+  Application.findOne = (query) => ({
+    select: () => ({ lean: async () => query.company === 'company-a' && query._id === '507f1f77bcf86cd799439011'
+      ? { student: 'student-a', candidateSnapshot: { name: 'Asha', resumeUrl: 'https://storage.example/historical', resumeFileId: 'historical-file' } }
+      : null }),
+  });
+  storageService.downloadFile = async (fileId) => {
+    storageReads.push(fileId);
+    return { buffer: Buffer.from(`content:${fileId}`), mimeType: 'application/pdf', fileName: 'resume.pdf' };
+  };
+  try {
+    await new Promise((resolve) => server.once('listening', resolve));
+    const base = `http://127.0.0.1:${server.address().port}/api/upload/resume/download`;
+    const owner = await fetch(base, { headers: { Authorization: `Bearer ${tokenFor('student-a', 'student')}` } });
+    assert.equal(owner.status, 200);
+    assert.equal(await owner.text(), 'content:current-file');
+
+    const company = await fetch(`${base}?applicationId=507f1f77bcf86cd799439011`, { headers: { Authorization: `Bearer ${tokenFor('company-a', 'company')}` } });
+    assert.equal(company.status, 200);
+    assert.equal(await company.text(), 'content:historical-file');
+
+    const unrelated = await fetch(`${base}?applicationId=507f1f77bcf86cd799439011`, { headers: { Authorization: `Bearer ${tokenFor('company-b', 'company')}` } });
+    assert.equal(unrelated.status, 404);
+    assert.deepEqual(storageReads, ['current-file', 'historical-file']);
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    User.findById = originals.findById;
+    Application.findOne = originals.findOne;
+    storageService.downloadFile = originals.downloadFile;
+  }
+});
+
+test('replacing a centralized resume preserves storage referenced by an application snapshot', async () => {
+  const originals = {
+    findById: User.findById,
+    findByIdAndUpdate: User.findByIdAndUpdate,
+    userCount: User.countDocuments,
+    applicationCount: Application.countDocuments,
+    updateResume: userService.updateResume,
+    isConfigured: storageService.isConfigured,
+    uploadFile: storageService.uploadFile,
+    deleteFile: storageService.deleteFile,
+  };
+  const filename = `historical-central-${Date.now()}.pdf`;
+  const filePath = await makeFile(filename);
+  const deleted = [];
+  User.findById = () => ({ select: async () => ({ resumeUrl: 'https://storage.example/old', resumeFileId: 'old-file' }) });
+  User.findByIdAndUpdate = async () => ({});
+  User.countDocuments = async () => 0;
+  Application.countDocuments = async (query) => {
+    assert.ok(query.$or.some((term) => term['candidateSnapshot.resumeFileId'] === 'old-file'));
+    return 1;
+  };
+  userService.updateResume = async (_id, resumeUrl) => ({ resumeUrl, completionPercentage: 80 });
+  storageService.isConfigured = () => true;
+  storageService.uploadFile = async () => ({ url: 'https://storage.example/new', fileId: 'new-file' });
+  storageService.deleteFile = async (id) => { deleted.push(id); };
+  try {
+    const res = mockResponse();
+    await uploadController.handleResumeUpload(makeRequest(filename, filePath), res, assert.fail);
+    assert.equal(res.statusCode, 201);
+    assert.deepEqual(deleted, []);
+  } finally {
+    User.findById = originals.findById;
+    User.findByIdAndUpdate = originals.findByIdAndUpdate;
+    User.countDocuments = originals.userCount;
+    Application.countDocuments = originals.applicationCount;
+    userService.updateResume = originals.updateResume;
+    storageService.isConfigured = originals.isConfigured;
+    storageService.uploadFile = originals.uploadFile;
+    storageService.deleteFile = originals.deleteFile;
+    await fs.rm(filePath, { force: true });
+  }
+});
+
+test('company application responses hide storage references and reject unrelated roles', async () => {
+  const originalFind = Application.find;
+  let queried = false;
+  Application.find = () => {
+    queried = true;
+    return {
+      populate: () => ({ populate: () => ({ sort: async () => [{
+        toObject: () => ({
+          _id: 'application-a',
+          candidateSnapshot: { name: 'Asha', resumeUrl: 'https://storage.example/private', resumeFileId: 'private-file-id' },
+        }),
+      }] }) }),
+    };
+  };
+  const makeResponse = () => ({ statusCode: 200, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
+  try {
+    const denied = makeResponse();
+    await applicationController.getCompanyApplications({ user: { id: 'student-a', role: 'student' }, query: {} }, denied, assert.fail);
+    assert.equal(denied.statusCode, 403);
+    assert.equal(queried, false);
+
+    const allowed = makeResponse();
+    await applicationController.getCompanyApplications({ user: { id: 'company-a', role: 'company' }, query: {} }, allowed, assert.fail);
+    assert.equal(allowed.body.data[0].candidateSnapshot.resumeAvailable, true);
+    assert.equal('resumeUrl' in allowed.body.data[0].candidateSnapshot, false);
+    assert.equal('resumeFileId' in allowed.body.data[0].candidateSnapshot, false);
+  } finally {
+    Application.find = originalFind;
+  }
+});
+
+test('centralized media delete refuses to remove a resume referenced by an application', async () => {
+  const originals = {
+    findOne: User.findOne,
+    exists: Application.exists,
+    deleteFile: storageService.deleteFile,
+  };
+  let deleteCalled = false;
+  User.findOne = () => ({ select: () => ({ lean: async () => ({ resumeUrl: 'https://storage.example/historical' }) }) });
+  Application.exists = async (query) => query.$or.some((term) => term['candidateSnapshot.resumeFileId'] === 'historical-file');
+  storageService.deleteFile = async () => { deleteCalled = true; };
+  try {
+    const res = mockResponse();
+    await mediaController.handleMediaDelete({ params: { fileId: 'historical-file' }, user: { id: 'student-a' } }, res, assert.fail);
+    assert.equal(res.statusCode, 409);
+    assert.equal(deleteCalled, false);
+  } finally {
+    User.findOne = originals.findOne;
+    Application.exists = originals.exists;
+    storageService.deleteFile = originals.deleteFile;
+  }
+});
+
+test('centralized storage download uses server credentials and returns file bytes', async () => {
+  const originalFetch = globalThis.fetch;
+  const originalEnv = {
+    STORAGE_BASE_URL: process.env.STORAGE_BASE_URL,
+    STORAGE_PRODUCT_ID: process.env.STORAGE_PRODUCT_ID,
+    STORAGE_PRODUCT_KEY: process.env.STORAGE_PRODUCT_KEY,
+    STORAGE_PRODUCT_SECRET: process.env.STORAGE_PRODUCT_SECRET,
+  };
+  let request;
+  process.env.STORAGE_BASE_URL = 'https://storage.example';
+  process.env.STORAGE_PRODUCT_ID = 'test-product';
+  process.env.STORAGE_PRODUCT_KEY = 'server-key';
+  process.env.STORAGE_PRODUCT_SECRET = 'server-secret';
+  globalThis.fetch = async (url, options) => {
+    request = { url, options };
+    return new Response(Buffer.from('resume bytes'), {
+      status: 200,
+      headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment; filename="resume.pdf"' },
+    });
+  };
+  try {
+    const downloaded = await storageService.downloadFile('central-file-id');
+    assert.equal(request.url, 'https://storage.example/files/central-file-id');
+    assert.equal(request.options.headers['X-Product-Secret'], 'server-secret');
+    assert.equal(downloaded.mimeType, 'application/pdf');
+    assert.equal(downloaded.fileName, 'resume.pdf');
+    assert.equal(downloaded.buffer.toString(), 'resume bytes');
+  } finally {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });

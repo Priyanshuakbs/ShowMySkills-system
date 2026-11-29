@@ -25,6 +25,7 @@ import { collegeService } from "@/services/apiClient";
 export default function CollegeStudentsPage() {
   const [students, setStudents] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedDept, setSelectedDept] = useState("All");
   const [selectedStatus, setSelectedStatus] = useState("All");
@@ -33,8 +34,10 @@ export default function CollegeStudentsPage() {
   useEffect(() => {
     let isMounted = true;
     setLoading(true);
-    collegeService.getStudents().then((res) => {
-      if (isMounted && res && Array.isArray(res)) {
+    collegeService.getStudents().then((response) => {
+      if (!response?.success) throw new Error(response?.message || "Could not load students.");
+      const res = response.data;
+      if (isMounted && Array.isArray(res)) {
         const mapped = res.map((u) => ({
           id: u._id || u.id || "",
           name: u.name,
@@ -54,8 +57,11 @@ export default function CollegeStudentsPage() {
         setStudents(mapped);
       }
       setLoading(false);
-    }).catch(() => {
-      if (isMounted) setLoading(false);
+    }).catch((error) => {
+      if (isMounted) {
+        setLoadError(error.message || "Could not load students. Please try again.");
+        setLoading(false);
+      }
     });
     return () => {
       isMounted = false;
@@ -96,6 +102,7 @@ export default function CollegeStudentsPage() {
         <DashboardHeader />
 
         <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full space-y-6">
+          {loadError && <p role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{loadError}</p>}
           {/* Header */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
@@ -186,7 +193,9 @@ export default function CollegeStudentsPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {filteredStudents.length === 0 ? (
+                  {loading ? (
+                    <tr><td colSpan={7} className="py-8 text-center text-slate-400">Loading students…</td></tr>
+                  ) : filteredStudents.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-slate-400">
                         No students found matching the selected filters.

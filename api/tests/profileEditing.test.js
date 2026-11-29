@@ -119,7 +119,7 @@ test('profile service persists supported fields and leaves omitted fields untouc
       headline: 'Backend Developer',
       about: 'Building useful systems',
       location: 'Bengaluru',
-      phone: '+911234567890',
+      phone: '',
       college: 'Example University',
       course: 'B.Tech',
       department: 'Computer Science',
@@ -168,6 +168,53 @@ test('profile service persists supported fields and leaves omitted fields untouc
   } finally {
     User.findById = originalFindById;
     User.findByIdAndUpdate = originalFindByIdAndUpdate;
+  }
+});
+
+test('verified college accounts cannot change the institution name used for roster authorization', async () => {
+  const originalFindById = User.findById;
+  const originalFindByIdAndUpdate = User.findByIdAndUpdate;
+  let updateAttempted = false;
+  User.findById = () => ({ select: async () => ({
+    role: 'college',
+    isVerified: true,
+    college: 'Example University',
+    collegeProfile: { collegeName: 'Example University' },
+  }) });
+  User.findByIdAndUpdate = () => { updateAttempted = true; };
+
+  try {
+    for (const data of [
+      { collegeProfile: { collegeName: 'Target University' } },
+      { college: 'Target University' },
+      { collegeName: 'Target University' },
+    ]) {
+      await assert.rejects(
+        userService.updateProfile('college-1', data),
+        (error) => error.statusCode === 403 && /Verified institution identity/.test(error.message)
+      );
+    }
+    assert.equal(updateAttempted, false);
+  } finally {
+    User.findById = originalFindById;
+    User.findByIdAndUpdate = originalFindByIdAndUpdate;
+  }
+});
+
+test('profile phone validation permits clearing and empty optional updates but rejects malformed values', () => {
+  for (const phone of ['', '   ', '+91 12345 67890']) {
+    const req = { body: { headline: 'Updated', phone } };
+    const res = mockResponse();
+    let continued = false;
+    validateProfileUpdate(req, res, () => { continued = true; });
+    assert.equal(continued, true);
+    assert.equal(req.body.phone, phone.trim());
+  }
+
+  for (const phone of ['letters', '+123', '1234567890123456']) {
+    const res = mockResponse();
+    validateProfileUpdate({ body: { phone } }, res, assert.fail);
+    assert.equal(res.statusCode, 400);
   }
 });
 

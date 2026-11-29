@@ -1,4 +1,6 @@
 import { sanitizeDirectoryUser, userService } from '../services/userService.js';
+import User from '../models/User.js';
+import VerificationRequest from '../models/VerificationRequest.js';
 
 export const userController = {
   // Search and list students/candidates for People directory
@@ -34,13 +36,46 @@ export const userController = {
     }
   },
 
-  // Student emails and verification data require a trusted institution approval
-  // state. The current account model has no such state, so fail closed.
-  getCollegeStudents: async (_req, res) => {
-    return res.status(403).json({
-      success: false,
-      message: 'College roster access is unavailable until institution accounts can be verified',
-    });
+  // College directory access is limited to institution accounts explicitly
+  // verified by an administrator; student affiliation is matched by institution.
+  getCollegeStudents: async (req, res, next) => {
+    try {
+      if (req.user?.role !== 'college') {
+        return res.status(403).json({ success: false, message: 'A verified college account is required.' });
+      }
+      const collegeAccount = await User.findOne({ _id: req.user.id, role: 'college', isVerified: true })
+        .select('college collegeProfile.collegeName')
+        .lean();
+      const institution = String(collegeAccount?.collegeProfile?.collegeName || collegeAccount?.college || '').trim();
+      if (!institution) {
+        return res.status(403).json({ success: false, message: 'A verified institution name is required.' });
+      }
+      const escaped = institution.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const institutionPattern = { $regex: `^${escaped}$`, $options: 'i' };
+      const verifiedStudentIds = await VerificationRequest.distinct('user', {
+        role: 'student',
+        type: 'College ID Document',
+        status: 'approved',
+        institution: institutionPattern,
+      });
+      const students = verifiedStudentIds.length
+        ? await User.find({ _id: { $in: verifiedStudentIds }, role: 'student', college: institutionPattern })
+        .select('name email role roleTag headline bio location profileIcon college course branch graduationYear experienceLevel skills primarySkills projects certifications achievements metrics reputationScore topPercentile completionPercentage portfolioUrl githubUrl linkedinUrl openToWorkMessage collegeIdVerified')
+        .sort({ name: 1 })
+        .limit(500)
+        .lean()
+        : [];
+      return res.json({
+        success: true,
+        data: students.map((student) => ({
+          ...sanitizeDirectoryUser(student),
+          email: student.email,
+          collegeIdVerified: Boolean(student.collegeIdVerified),
+        })),
+      });
+    } catch (error) {
+      next(error);
+    }
   },
 
   // Get specific user public profile by ID

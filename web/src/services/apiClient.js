@@ -488,7 +488,7 @@ export const collegeService = {
     const endpoint = queryString
       ? `/users/college/students?${queryString}`
       : "/users/college/students";
-    return apiFetchWithFallback(endpoint, "GET", null, []);
+    return apiRequest(endpoint, "GET");
   },
 
   verifyStudentId: async (studentId, status = "approved") => {
@@ -679,28 +679,12 @@ export const uploadService = {
     return apiRequest("/upload/resume", "POST", formData);
   },
 
-  downloadResume: async (resumeUrl) => {
-    if (typeof resumeUrl !== "string" || !resumeUrl.trim()) {
+  downloadResume: async (resumeUrl, applicationId = null) => {
+    if (!applicationId && (typeof resumeUrl !== "string" || !resumeUrl.trim())) {
       throw new Error("No resume is available to download.");
     }
-
-    const apiUrl = new URL(getApiBaseUrl());
-    let fileUrl;
-    try {
-      fileUrl = new URL(resumeUrl, `${apiUrl.origin}/`);
-    } catch {
-      throw new Error("The saved resume URL is invalid.");
-    }
-
-    if (
-      fileUrl.origin !== apiUrl.origin ||
-      !fileUrl.pathname.startsWith("/uploads/resumes/") ||
-      fileUrl.pathname.includes("..")
-    ) {
-      throw new Error("The saved resume URL is not available from this account.");
-    }
-
-    return apiRequest(fileUrl.href, "GET", null, {}, "blob");
+    const query = applicationId ? `?applicationId=${encodeURIComponent(applicationId)}` : "";
+    return apiRequest(`/upload/resume/download${query}`, "GET", null, {}, "blob");
   },
 
   uploadInternshipPoster: async (file) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X, Plus, Trash2, Upload } from "lucide-react";
 import { uploadService } from "@/services/apiClient";
 
@@ -63,6 +63,7 @@ export default function ProfileEditor({ user, onClose, onSaved, onResumeUploaded
   const [error, setError] = useState("");
   const [resumeBusy, setResumeBusy] = useState(false);
   const [resumeMessage, setResumeMessage] = useState("");
+  const [currentResumeUrl, setCurrentResumeUrl] = useState(user.resumeUrl || "");
   const resumeInput = useRef(null);
   const initialValue = useRef(JSON.stringify(makeForm(user)));
   const dirty = JSON.stringify(form) !== initialValue.current;
@@ -71,6 +72,14 @@ export default function ProfileEditor({ user, onClose, onSaved, onResumeUploaded
     if (dirty && !window.confirm("Discard your unsaved profile changes?")) return;
     onClose();
   };
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === "Escape") requestClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
 
   const update = (field, value) => setForm((current) => ({ ...current, [field]: value }));
   const updateRow = (field, index, key, value) => setForm((current) => ({
@@ -102,7 +111,7 @@ export default function ProfileEditor({ user, onClose, onSaved, onResumeUploaded
       headline: form.headline.trim(),
       bio: form.bio.trim(),
       location: form.location.trim(),
-      ...(form.phone.trim() ? { phone: form.phone.trim() } : {}),
+      phone: form.phone.trim(),
       college: form.college.trim(),
       course: form.course.trim(),
       branch: form.branch.trim(),
@@ -173,6 +182,7 @@ export default function ProfileEditor({ user, onClose, onSaved, onResumeUploaded
         throw new Error(response?.message || "The resume could not be saved.");
       }
       setResumeMessage("Resume uploaded successfully.");
+      setCurrentResumeUrl(response.data.resumeUrl || response.data.url || currentResumeUrl);
       await onResumeUploaded(response.data);
     } catch (uploadError) {
       setResumeMessage(uploadError.message || "Resume upload failed. Please try again.");
@@ -272,9 +282,10 @@ export default function ProfileEditor({ user, onClose, onSaved, onResumeUploaded
             <section className="mt-6 rounded-xl border border-gray-100 bg-gray-50 p-4">
               <h3 className="text-sm font-bold text-gray-900">Resume</h3>
               <p className="mt-1 text-xs text-gray-500">Upload a PDF, DOC, or DOCX file up to 10 MB.</p>
+              <p className="mt-1 text-xs text-gray-600">{currentResumeUrl ? "A resume is currently uploaded." : "No resume uploaded."}</p>
               <input ref={resumeInput} type="file" accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" className="sr-only" onChange={(e) => handleResume(e.target.files?.[0])} />
               <button type="button" disabled={resumeBusy} onClick={() => resumeInput.current?.click()} className="mt-3 inline-flex items-center gap-2 rounded-lg border border-[#4B9C93] px-3 py-2 text-sm font-semibold text-[#3d867e] disabled:opacity-50">
-                <Upload className="h-4 w-4" />{resumeBusy ? "Uploading…" : user.resumeUrl ? "Replace resume" : "Add resume"}
+                <Upload className="h-4 w-4" />{resumeBusy ? "Uploading…" : currentResumeUrl ? "Replace resume" : "Add resume"}
               </button>
               {resumeMessage && <p role="status" className="mt-2 text-sm text-gray-600">{resumeMessage}</p>}
             </section>

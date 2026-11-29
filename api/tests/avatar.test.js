@@ -32,7 +32,7 @@ test('avatar upload route requires authentication and uses the existing 5 MB lim
 });
 
 test('avatar upload accepts supported image MIME types and rejects unsupported types', () => {
-  for (const mimetype of ['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml']) {
+  for (const mimetype of ['image/jpeg', 'image/png', 'image/webp']) {
     let error;
     let accepted;
     uploadAvatar.fileFilter({}, { mimetype }, (err, result) => {
@@ -47,7 +47,10 @@ test('avatar upload accepts supported image MIME types and rejects unsupported t
   uploadAvatar.fileFilter({}, { mimetype: 'image/gif' }, (error) => {
     rejected = error;
   });
-  assert.match(rejected.message, /Only JPEG, PNG, WebP, and SVG/);
+  assert.match(rejected.message, /Only JPEG, PNG, and WebP/);
+  let svgRejected;
+  uploadAvatar.fileFilter({}, { mimetype: 'image/svg+xml' }, (error) => { svgRejected = error; });
+  assert.match(svgRejected.message, /Only JPEG, PNG, and WebP/);
 });
 
 test('avatar upload rejects a multipart image larger than 5 MB', async () => {

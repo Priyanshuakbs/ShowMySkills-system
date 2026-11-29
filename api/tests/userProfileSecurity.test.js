@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import User from '../src/models/User.js';
+import VerificationRequest from '../src/models/VerificationRequest.js';
 import { sanitizeDirectoryUser, userService } from '../src/services/userService.js';
 import { authController } from '../src/controllers/authController.js';
 import { userController } from '../src/controllers/userController.js';
@@ -433,24 +434,66 @@ test('college student roster requires authentication and rejects non-college use
   assert.equal('data' in unauthenticated.body, false);
 });
 
-test('college roster stays unavailable to unverified and self-asserted college accounts', async () => {
+test('college roster requires a matching approved student ID verification and filters students by institution', async () => {
   const route = userRoutes.stack.find((layer) => layer.route?.path === '/college/students');
   assert.ok(route);
-  for (const user of [
-    undefined,
-    { id: 'student-1', role: 'student', college: 'Example University' },
-    { id: 'college-1', role: 'college', college: 'Example University' },
-  ]) {
-    const res = {
-      statusCode: undefined,
-      body: undefined,
-      status(code) { this.statusCode = code; return this; },
-      json(body) { this.body = body; return this; },
+  const originalFindOne = User.findOne;
+  const originalFind = User.find;
+  const originalDistinct = VerificationRequest.distinct;
+  let accountQuery;
+  let studentQuery;
+  let verificationQuery;
+  User.findOne = (query) => {
+    accountQuery = query;
+    return { select: () => ({ lean: async () => ({ collegeProfile: { collegeName: 'Example University' } }) }) };
+  };
+  User.find = (query) => {
+    studentQuery = query;
+    return {
+      select: () => ({ sort: () => ({ limit: () => ({ lean: async () => [
+        { _id: 'student-1', role: 'student', email: 'student@example.com', college: 'Example University', collegeIdVerified: true, resumeUrl: '/private.pdf' },
+      ] }) }) }),
     };
-    await userController.getCollegeStudents({ user, query: {} }, res);
-    assert.equal(res.statusCode, 403);
-    assert.equal(res.body.success, false);
-    assert.equal('data' in res.body, false);
+  };
+  VerificationRequest.distinct = (field, query) => {
+    assert.equal(field, 'user');
+    verificationQuery = query;
+    return Promise.resolve(['student-1']);
+  };
+  try {
+    const makeResponse = () => ({ body: undefined, statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } });
+    const res = makeResponse();
+    await userController.getCollegeStudents({ user: { id: 'college-1', role: 'college' }, query: {} }, res, assert.fail);
+    assert.deepEqual(accountQuery, { _id: 'college-1', role: 'college', isVerified: true });
+    assert.deepEqual(verificationQuery, {
+      role: 'student',
+      type: 'College ID Document',
+      status: 'approved',
+      institution: { $regex: '^Example University$', $options: 'i' },
+    });
+    assert.deepEqual(studentQuery, {
+      _id: { $in: ['student-1'] },
+      role: 'student',
+      college: { $regex: '^Example University$', $options: 'i' },
+    });
+    assert.equal(res.body.data[0].email, 'student@example.com');
+    assert.equal(res.body.data[0].collegeIdVerified, true);
+    assert.equal('resumeUrl' in res.body.data[0], false);
+
+    for (const user of [undefined, { id: 'student-1', role: 'student' }]) {
+      const denied = makeResponse();
+      await userController.getCollegeStudents({ user, query: {} }, denied, assert.fail);
+      assert.equal(denied.statusCode, 403);
+    }
+
+    User.findOne = () => ({ select: () => ({ lean: async () => null }) });
+    const missingInstitution = makeResponse();
+    await userController.getCollegeStudents({ user: { id: 'college-2', role: 'college' }, query: {} }, missingInstitution, assert.fail);
+    assert.equal(missingInstitution.statusCode, 403);
+  } finally {
+    User.findOne = originalFindOne;
+    User.find = originalFind;
+    VerificationRequest.distinct = originalDistinct;
   }
 });
 

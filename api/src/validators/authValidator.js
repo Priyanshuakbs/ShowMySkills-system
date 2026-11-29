@@ -146,8 +146,13 @@ export const validateProfileUpdate = (req, res, next) => {
   if (data.name !== undefined && (typeof data.name !== 'string' || !data.name.trim())) {
     return invalid('name');
   }
-  if (data.phone !== undefined && (typeof data.phone !== 'string' || !data.phone.trim())) {
+  if (data.phone !== undefined && typeof data.phone !== 'string') {
     return invalid('phone');
+  }
+  if (typeof data.phone === 'string' && data.phone.trim()) {
+    const phone = data.phone.trim();
+    const digitCount = phone.replace(/\D/g, '').length;
+    if (!/^\+?[\d().\s-]+$/.test(phone) || digitCount < 7 || digitCount > 15) return invalid('phone');
   }
   for (const [field, value] of [
     ['profileIcon', data.profileIcon],
@@ -201,5 +206,6 @@ export const validateProfileUpdate = (req, res, next) => {
   if (containsUnsafeKey(data)) return invalid('nested fields');
 
   req.body = sanitizeProfileUpdate(data);
+  if (typeof req.body.phone === 'string') req.body.phone = req.body.phone.trim();
   next();
 };

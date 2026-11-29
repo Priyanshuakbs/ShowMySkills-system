@@ -25,6 +25,15 @@ const resumeUploadMiddleware = (req, res, next) => {
   });
 };
 
+const avatarUploadMiddleware = (req, res, next) => {
+  uploadAvatar.single('file')(req, res, (error) => {
+    if (!error) return next();
+    if (error.code?.startsWith('LIMIT_')) error.statusCode = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    else if (error.message?.startsWith('Invalid file format.')) error.statusCode = 400;
+    next(error);
+  });
+};
+
 const router = Router();
 
 router.use(authMiddleware);
@@ -34,7 +43,7 @@ router.use(submissionRateLimiter);
  * @openapi
  * /api/upload/avatar:
  *   post:
- *     summary: Upload profile photo avatar (JPEG, PNG, WebP, SVG)
+ *     summary: Upload profile photo avatar (JPEG, PNG, WebP)
  *     description: Uploads a user avatar image and automatically updates the profileIcon field for the authenticated user.
  *     security:
  *       - bearerAuth: []
@@ -73,7 +82,7 @@ router.use(submissionRateLimiter);
  *       400:
  *         description: No file attached or invalid file extension
  */
-router.post('/avatar', uploadAvatar.single('file'), uploadController.handleAvatarUpload);
+router.post('/avatar', avatarUploadMiddleware, uploadController.handleAvatarUpload);
 
 /**
  * @openapi
@@ -118,6 +127,7 @@ router.post('/avatar', uploadAvatar.single('file'), uploadController.handleAvata
  *         description: No file attached or invalid file format
  */
 router.post('/resume', resumeUploadMiddleware, uploadController.handleResumeUpload);
+router.get('/resume/download', uploadController.handleResumeDownload);
 
 /**
  * @openapi
